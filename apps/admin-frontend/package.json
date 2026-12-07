@@ -32,7 +32,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@babel/core": "^8.1.2",
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.65.2",
     "@rolldown/plugin-babel": "^0.3.1",
     "@storybook/addon-docs": "^10.6.9",
     "@storybook/addon-themes": "^10.6.9",
