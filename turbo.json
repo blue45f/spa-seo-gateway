@@ -14,6 +14,19 @@
         "!**/node_modules/**"
       ]
     },
+    "@heejun/spa-seo-gateway-admin-ui#build": {
+      "dependsOn": ["^build", "@spa-seo-gateway/admin-frontend#build"],
+      "outputs": [
+        "dist/**",
+        "build/**",
+        ".next/**",
+        "!.next/cache/**",
+        "out/**",
+        "storybook-static/**",
+        "public/**",
+        "!**/node_modules/**"
+      ]
+    },
     "typecheck": {
       "dependsOn": ["^build"],
       "outputs": ["*.tsbuildinfo", "tsconfig.tsbuildinfo"]
