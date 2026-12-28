@@ -42,18 +42,29 @@ jobs:
           path: apps/admin-frontend/playwright-report/
           retention-days: 7
 
-  docker:
-    name: Build and publish image
+  docker-platform:
+    name: Build image (${{ matrix.arch }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: quality
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
+      - name: Verify build source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -70,11 +81,86 @@ jobs:
             type=semver,pattern={{version}}
             type=raw,value=latest,enable={{is_default_branch}}
       - uses: docker/build-push-action@v7
+        id: build
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=spa-seo-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=spa-seo-${{ matrix.arch }}
+      - name: Record immutable image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p "$RUNNER_TEMP/image-digest"
+          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/image-digest/digest"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/image-digest/source-sha"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docker-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image-digest/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  docker:
+    name: Build and publish image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [quality, docker-platform]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha,prefix=,suffix=,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: actions/download-artifact@v8
+        with:
+          name: docker-digest-amd64
+          path: image-digests/amd64
+      - uses: actions/download-artifact@v8
+        with:
+          name: docker-digest-arm64
+          path: image-digests/arm64
+      - name: Verify both native images and publish combined tags
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          amd64=$(cat image-digests/amd64/digest)
+          arm64=$(cat image-digests/arm64/digest)
+          [[ "$amd64" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$arm64" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$amd64" != "$arm64" ]]
+          test "$(cat image-digests/amd64/source-sha)" = "$GITHUB_SHA"
+          test "$(cat image-digests/arm64/source-sha)" = "$GITHUB_SHA"
+          sources=("$IMAGE@$amd64" "$IMAGE@$arm64")
+          docker buildx imagetools create --dry-run "${sources[@]}" > "$RUNNER_TEMP/image-index.json"
+          jq -e '[.manifests[] | select((.platform.os == "unknown" and .platform.architecture == "unknown" and .annotations["vnd.docker.reference.type"] == "attestation-manifest") | not) | .platform.os + "/" + .platform.architecture] | sort == ["linux/amd64", "linux/arm64"]' "$RUNNER_TEMP/image-index.json"
+          mapfile -t tags <<< "$IMAGE_TAGS"
+          tag_args=()
+          for tag in "${tags[@]}"; do
+            [[ -n "$tag" ]]
+            tag_args+=(--tag "$tag")
+          done
+          ((${#tag_args[@]} > 0))
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
