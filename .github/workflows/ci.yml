@@ -32,6 +32,8 @@ jobs:
         run: pnpm run verify
       - name: Install Playwright browser (chromium)
         run: pnpm --filter @spa-seo-gateway/admin-frontend exec playwright install --with-deps chromium
+      - name: Gateway admin reload regression
+        run: pnpm --filter @spa-seo-gateway/admin-frontend exec playwright test --config playwright.gateway.config.ts
       - name: Accessibility (axe) gate
         run: pnpm --filter @spa-seo-gateway/admin-frontend run test:a11y
       - name: Upload a11y report
