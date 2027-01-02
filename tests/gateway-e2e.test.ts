@@ -193,20 +193,21 @@ describe('gateway e2e — admin-ui SPA hosting', () => {
     expect(body).toContain('<div id="root"></div>')
   })
 
-  it('GET /admin/ui/dashboard → 200 (SPA fallback to index.html)', async () => {
-    // accept-encoding: identity → disables Brotli/gzip compression so we can
-    // assert on the raw HTML body. Without this, Node's `fetch` would still
-    // decode standard encodings, but the @fastify/compress + readFile path
-    // can return an empty body when the client accepts compression and the
-    // plugin's content-length probe diverges from the string output.
-    const res = await f('/admin/ui/dashboard', {
-      headers: { 'accept-encoding': 'identity' },
-    })
-    expect(res.status).toBe(200)
-    expect(res.headers.get('content-type') ?? '').toMatch(/text\/html/)
-    const body = await res.text()
-    expect(body).toContain('<div id="root"></div>')
-  })
+  it.each(['identity', 'gzip', 'br', 'gzip, deflate, br'])(
+    'GET /admin/ui/dashboard returns complete SPA HTML for accept-encoding %s',
+    async (encoding) => {
+      const uncompressed = await f('/admin/ui/dashboard', {
+        headers: { 'accept-encoding': 'identity' },
+      })
+      const expected = await uncompressed.text()
+      const res = await f('/admin/ui/dashboard', { headers: { 'accept-encoding': encoding } })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type') ?? '').toMatch(/text\/html/)
+      const body = await res.text()
+      expect(body).toContain('<div id="root"></div>')
+      expect(body).toBe(expected)
+    }
+  )
 })
 
 describe('gateway e2e — catch-all render bypass + bot path', () => {
